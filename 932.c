@@ -10,10 +10,14 @@ int main(int argc, char *argv[]) {
 	unsigned long t = 4;
 	if (argc > 1) t = atoi(argv[1]);
 	unsigned long hlimit = pow(10, t/2) - 1;
-	unsigned long a, b;
+	unsigned long a, b; 
 	unsigned long s = 0;
+	unsigned long llimit = 0;
+		printf("%d %lu\n", t, hlimit);
+		//llimit = 99999;   s = 13726073371;
+		llimit   = 999999;  s = 4757561329539ul;	// 12
 
-	for (b = 0; b <= hlimit; b++) {
+	for (b = llimit; b <= hlimit; b++) {
 		if ((sqrt(b) * sqrt(b)) != b)
 			continue;
 		unsigned long b2 = (b * b) + 2 * b;
