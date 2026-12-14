@@ -8,7 +8,9 @@ unsigned long max(unsigned long x, unsigned long y) { if (x > y) return x; retur
 
 int main(int argc, char *argv[]) {
 	unsigned long t = 4;
-	if (argc > 1) t = atoi(argv[1]);
+	if (argc > 1)
+		t = atoi(argv[1]);
+
 	unsigned long hlimit = pow(10, t/2) - 1;
 	unsigned long a, b; 
 	unsigned long s = 0;
@@ -22,7 +24,7 @@ int main(int argc, char *argv[]) {
 			continue;
 		unsigned long b2 = (b * b) + 2 * b;
 		unsigned long ll = max(b2 / hlimit, 1);
-		int n = (int) pow(10, (int) trunc(log10(b)) +1);
+		unsigned long n = (unsigned long) pow(10, (int) trunc(log10(b)) + 1);
 #pragma omp parallel for reduction(+:s)
 		for (a = ll; a <= /*hlimit*/n; a++) {
 			unsigned long u = n * a + b;
