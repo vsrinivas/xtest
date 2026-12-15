@@ -102,6 +102,8 @@ int main(int argc, char *argv[]) {
 		printf("avx512-ifma ");
 	if (c & (1 << 5))
 		printf("waitpkg ");
+	if (c & (1 << 7))
+		printf("cet_ss ");
 	if (c & (1 <<11))
 		printf("avx512-vnni ");
 	if (d & (1 << 4))
@@ -306,6 +308,10 @@ int main(int argc, char *argv[]) {
 	if (d & (1 << 30))
 		printf("IdleHltIntercept ");
 	printf("\n");
+
+	if (c & (1 << 5))
+		printf("EnhancedTlbi ");
+	printf("\n");
 	}
 
 	/* Fn8000_001A_EAX Performance Optimization Identifiers */
@@ -370,6 +376,8 @@ int main(int argc, char *argv[]) {
 		printf("TSA_SQ_NO ");
 	if (c & (1 << 2))
 		printf("TSA_L1_NO ");
+	if (c & (1 << 7))
+		printf("TSA_FILL_NO ");
 	printf("\n");
 
 	/* Fn8000_0022 Extended Performance Monitoring and Debug */
