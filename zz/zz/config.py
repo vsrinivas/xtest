@@ -5,9 +5,7 @@ import json
 import os
 from pathlib import Path
 
-ZZ_HOME = Path(os.environ.get("ZZ_HOME") or (Path.home() / ".gemini" / "config" / "zz"))
-AGENT_HOME = Path(os.environ.get("GEMMA_HOME") or (Path.home() / ".gemini" / "config" / "gemma-agent"))
-CLAUDE_HOME = Path.home() / ".claude" / "gemma-agent"
+ZZ_HOME = Path(os.environ.get("ZZ_HOME") or (Path.home() / ".zz"))
 
 DEFAULTS = {
     "base_url": "https://ops101.org/roberto/v1",
@@ -28,14 +26,6 @@ DEFAULTS = {
 }
 
 
-def candidate_dirs() -> list[Path]:
-    dirs: list[Path] = []
-    for d in (ZZ_HOME, AGENT_HOME, CLAUDE_HOME):
-        if d not in dirs:
-            dirs.append(d)
-    return dirs
-
-
 def sessions_dir() -> Path:
     d = ZZ_HOME / "sessions"
     d.mkdir(parents=True, exist_ok=True)
@@ -54,14 +44,8 @@ def load_config(path: Path | None = None) -> dict:
         "extra_body": dict(DEFAULTS["extra_body"]),
         "mcpServers": dict(DEFAULTS["mcpServers"]),
     }
-    env_cfg = os.environ.get("ZZ_CONFIG") or os.environ.get("GEMMA_CONFIG")
-    cfg_path = path or (Path(env_cfg) if env_cfg else None)
-    if cfg_path is None:
-        for d in candidate_dirs():
-            cand = d / "config.json"
-            if cand.exists():
-                cfg_path = cand
-                break
+    env_cfg = os.environ.get("ZZ_CONFIG")
+    cfg_path = path or (Path(env_cfg) if env_cfg else ZZ_HOME / "config.json")
 
     if cfg_path and cfg_path.exists():
         user_cfg = json.loads(cfg_path.read_text())
@@ -74,24 +58,20 @@ def load_config(path: Path | None = None) -> dict:
 
     for env, key in (
         ("ZZ_BASE_URL", "base_url"),
-        ("GEMMA_BASE_URL", "base_url"),
         ("ZZ_MODEL", "model"),
-        ("GEMMA_MODEL", "model"),
         ("ZZ_DIFF", "diff_tool"),
     ):
         if os.environ.get(env):
             cfg[key] = os.environ[env]
-    if os.environ.get("GEMMA_PARALLEL"):
-        cfg["parallel"] = int(os.environ["GEMMA_PARALLEL"])
+    if os.environ.get("ZZ_PARALLEL"):
+        cfg["parallel"] = int(os.environ["ZZ_PARALLEL"])
 
-    api_key = os.environ.get("ZZ_API_KEY") or os.environ.get("GEMMA_API_KEY") or cfg.get("api_key")
+    api_key = os.environ.get("ZZ_API_KEY") or cfg.get("api_key")
     if not api_key:
-        for d in candidate_dirs():
-            kf = d / "api_key"
-            if kf.exists():
-                val = kf.read_text().strip()
-                if val:
-                    api_key = val
-                    break
+        kf = ZZ_HOME / "api_key"
+        if kf.exists():
+            val = kf.read_text().strip()
+            if val:
+                api_key = val
     cfg["api_key"] = api_key
     return cfg

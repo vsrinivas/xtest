@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import os
 import re
 import readline
@@ -29,16 +30,30 @@ from .review import (
     run_search,
 )
 from .session import Session, find_session, list_sessions, sanitize_messages
-from .tools import AgentTurnRunner, Workspace
+from .tools import AgentTurnRunner, Workspace, read_only_specs, tool_specs
 
-def _system_prompt(cwd: str) -> str:
+def _system_prompt(cwd: str, now: dt.datetime | None = None, read_only: bool = False) -> str:
+    current = dt.datetime.now().astimezone() if now is None else (now if now.tzinfo else now.astimezone())
+    now_str = current.strftime("%Y-%m-%d %H:%M:%S %Z (%A)")
+    if read_only:
+        tools_note = (
+            "You are running in read-only mode: file edits and shell commands are disabled. "
+            "Use the provided read-only tools (read_file, list_dir, glob, grep) to inspect the workspace before making claims. "
+            "If a search output says it was spilled to a scratch file, use read_file(path, start_line, end_line) "
+            "to inspect the needed lines. Always cite exact file paths and observed results."
+        )
+    else:
+        tools_note = (
+            "Use the provided tools (read_file, list_dir, glob, grep, edit_file, replace_lines, write_file, run_command) "
+            "to inspect the workspace before making claims. Prefer replace_lines for multi-line edits or tabbed files. "
+            "If a command or search output says it was spilled to a scratch file, use read_file(path, start_line, end_line) "
+            "to inspect the needed lines. Always verify edits and report exact file paths and observed results."
+        )
     base = (
         "You are a concise, accurate coding assistant running in a local CLI harness (`zz`). "
+        f"Current date and time: {now_str}. "
         f"Current working directory: {cwd} (home: {Path.home()}). "
-        "Use the provided tools (read_file, list_dir, glob, grep, edit_file, replace_lines, write_file, run_command) "
-        "to inspect the workspace before making claims. Prefer replace_lines for multi-line edits or tabbed files. "
-        "If a command or search output says it was spilled to a scratch file, use read_file(path, start_line, end_line) "
-        "to inspect the needed lines. Always verify edits and report exact file paths and observed results."
+        f"{tools_note}"
     )
     ctx_block = format_context_block(cwd)
     return f"{base}\n\n{ctx_block}" if ctx_block else base
@@ -266,6 +281,7 @@ def _print_help() -> None:
   /compact           Summarize older turns to free context
   /model [name]      Show or switch the active model
   /thinking [on|off] Show or hide model reasoning trace (default: off)
+  /read-only [on|off], /ro  Toggle read-only mode (disable edits and shell commands)
   /diff-tool [cmd]   Show or set external diff tool for [d]iff prompts
   /review [args]     Run goldfish multi-lens review (try `/review --help`)
   /search [args]     Run codebase scout / --fnptr resolver (`/search --help`)
@@ -372,13 +388,45 @@ def _dispatch_analysis_subcmd(
     return fn(llm, cfg, sub_args, base_cwd=base_cwd)
 
 
+def _load_prompt_text(prompt: str | None, prompt_file: str | None) -> str | None:
+    """Resolve non-interactive prompt text from -p, --prompt-file, and optional piped stdin."""
+    if prompt is None and prompt_file is None:
+        return None
+    parts: list[str] = []
+    if prompt:
+        parts.append(prompt)
+    read_stdin_for_file = False
+    if prompt_file is not None:
+        if prompt_file == "-":
+            read_stdin_for_file = True
+            file_text = sys.stdin.read()
+        else:
+            p = Path(prompt_file).expanduser()
+            if not p.is_file():
+                raise ValueError(f"prompt file not found: {prompt_file}")
+            file_text = p.read_text(errors="replace")
+        if file_text.strip():
+            parts.append(file_text.strip())
+    if not read_stdin_for_file and not sys.stdin.isatty():
+        piped = sys.stdin.read()
+        if piped.strip():
+            parts.append(piped.strip())
+    text = "\n\n".join(parts).strip()
+    if not text:
+        raise ValueError("empty prompt")
+    return text
+
+
 def main(argv: list[str] | None = None) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(prog="zz", description="Minimal-dependency local Gemma CLI harness")
     parser.add_argument("subcmd", nargs="?", help="Optional subcommand ('ping', 'review', 'search', 'describe')")
     parser.add_argument("-p", "--prompt", help="Run a single prompt non-interactively and exit")
+    parser.add_argument("--prompt-file", help="Read prompt from a file (non-interactive; use '-' for stdin)")
+    parser.add_argument("-o", "--out", type=Path, help="Write final response to file (with -p / --prompt-file)")
     parser.add_argument("-c", "--continue", dest="cont", action="store_true", help="Resume latest session")
     parser.add_argument("-r", "--resume", nargs="?", const="", help="Resume session by id/slug or picker")
+    parser.add_argument("--read-only", "--ro", dest="read_only", action="store_true", help="Restrict tools to read-only (no edits or shell commands)")
     parser.add_argument("--yolo", action="store_true", help="Auto-approve mutating/command tools")
     parser.add_argument("--model", help="Override model id")
     parser.add_argument("--base-url", help="Override server base_url")
@@ -424,8 +472,18 @@ def main(argv: list[str] | None = None) -> int:
     if unknown:
         parser.error(f"unrecognized arguments: {' '.join(unknown)}")
 
+    try:
+        batch_prompt = _load_prompt_text(args.prompt, args.prompt_file)
+    except (OSError, ValueError) as e:
+        print(f"[zz] error: {e}", file=sys.stderr)
+        return 2
+
+    if args.out is not None and batch_prompt is None:
+        parser.error("-o/--out requires -p or --prompt-file")
+
     cwd = str(Path.cwd().resolve())
-    sys_prompt = _system_prompt(cwd)
+    read_only = bool(args.read_only)
+    sys_prompt = _system_prompt(cwd, read_only=read_only)
     llm = LLM(cfg, debug=args.debug)
 
     # Create or resume session
@@ -451,7 +509,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             sess.messages.insert(0, {"role": "system", "content": sys_prompt})
 
-    non_interactive = bool(args.prompt is not None)
+    non_interactive = batch_prompt is not None
     status = _WorkingStatus()
     cancel_event = threading.Event()
     if args.mcp:
@@ -463,6 +521,7 @@ def main(argv: list[str] | None = None) -> int:
         scratch_dir=sess.scratch_dir,
         spill_bytes=int(cfg.get("spill_bytes", 32768)),
         yolo=args.yolo,
+        read_only=read_only,
         non_interactive=non_interactive,
         always_allowed=sess.always_allowed,
         on_always_allow=sess.record_always_allow,
@@ -471,15 +530,17 @@ def main(argv: list[str] | None = None) -> int:
         on_exec_end=(None if non_interactive else status.stop),
         cancel_event=cancel_event,
     )
-    runner = AgentTurnRunner(llm, ws, max_steps=int(cfg.get("max_steps", 30)), mcp=mcp)
+    runner = AgentTurnRunner(
+        llm,
+        ws,
+        max_steps=int(cfg.get("max_steps", 30)),
+        specs=read_only_specs() if read_only else None,
+        mcp=mcp,
+    )
 
-    # Non-interactive -p / pipe mode
-    if args.prompt is not None:
-        piped = ""
-        if not sys.stdin.isatty():
-            piped = sys.stdin.read()
-        prompt_text = (f"{args.prompt}\n\n{piped}".strip() if piped else args.prompt)
-        prompt_text = expand_at_mentions(prompt_text, ws.root, max_total_chars=int(llm.context_chars() * 0.35))
+    # Non-interactive -p / --prompt-file / pipe mode
+    if batch_prompt is not None:
+        prompt_text = expand_at_mentions(batch_prompt, ws.root, max_total_chars=int(llm.context_chars() * 0.35))
         umsg = {"role": "user", "content": prompt_text}
         sess.messages.append(umsg)
         sess.append_event("message", umsg)
@@ -510,7 +571,12 @@ def main(argv: list[str] | None = None) -> int:
             )
             if in_thinking_p:
                 print(file=sys.stderr, flush=True)
-            print(strip_thinking(res["content"]))
+            out_text = strip_thinking(res["content"])
+            if args.out is not None:
+                out_path = args.out.expanduser()
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                out_path.write_text(out_text)
+            print(out_text)
             sess.render_md()
             return 0
         except (LLMError, LLMCancelled) as e:
@@ -531,7 +597,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if _is_winter():
         print("☃️", end="")
-    print(f"zz v0.1.0 | model: {cfg['model']} | session: {sess.session_id} | /help for commands")
+    ro_badge = " | read-only" if read_only else ""
+    print(f"zz v0.1.0 | model: {cfg['model']} | session: {sess.session_id}{ro_badge} | /help for commands")
     if len(sess.messages) > 1:
         for m in sess.messages[-2:]:
             if m.get("role") in ("user", "assistant") and m.get("content"):
@@ -594,6 +661,7 @@ def main(argv: list[str] | None = None) -> int:
                         _print_help()
                     elif cmd == "/clear":
                         sess = Session.create(cwd=cwd, model=cfg["model"])
+                        sys_prompt = _system_prompt(cwd, read_only=read_only)
                         sess.messages = [{"role": "system", "content": sys_prompt}]
                         sess.append_event("message", sess.messages[0])
                         ws.scratch_dir = sess.scratch_dir
@@ -623,6 +691,23 @@ def main(argv: list[str] | None = None) -> int:
                             print("[zz] usage: /thinking [on|off]")
                             continue
                         print(f"[zz] thinking output: {'on' if show_thinking else 'off'}")
+                    elif cmd in ("/read-only", "/ro"):
+                        if not arg:
+                            read_only = not read_only
+                        elif arg.lower() in ("on", "true", "1", "yes"):
+                            read_only = True
+                        elif arg.lower() in ("off", "false", "0", "no"):
+                            read_only = False
+                        else:
+                            print("[zz] usage: /read-only [on|off]")
+                            continue
+                        ws.read_only = read_only
+                        runner.base_specs = read_only_specs() if read_only else tool_specs()
+                        runner.refresh_specs()
+                        sys_prompt = _system_prompt(cwd, read_only=read_only)
+                        if sess.messages and sess.messages[0].get("role") == "system":
+                            sess.messages[0]["content"] = sys_prompt
+                        print(f"[zz] read-only mode: {'on' if read_only else 'off'}")
                     elif cmd == "/diff-tool":
                         if not arg:
                             cur = ws.diff_tool or os.environ.get("ZZ_DIFF") or os.environ.get("DIFFPROG") or "(auto: vimdiff / diff -u + PAGER)"
@@ -694,6 +779,7 @@ def main(argv: list[str] | None = None) -> int:
                             print("[zz] session not found")
                         else:
                             sess, dropped = Session.load(target)
+                            sys_prompt = _system_prompt(cwd, read_only=read_only)
                             if sess.messages and sess.messages[0].get("role") == "system":
                                 sess.messages[0]["content"] = sys_prompt
                             else:

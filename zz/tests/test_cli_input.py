@@ -1,3 +1,4 @@
+import datetime as dt
 import os
 import time
 import unittest
@@ -6,7 +7,7 @@ import shutil
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
-from zz.cli import _WorkingStatus, _edit_prompt_in_editor, expand_at_mentions
+from zz.cli import _WorkingStatus, _edit_prompt_in_editor, _load_prompt_text, _system_prompt, expand_at_mentions, main
 
 class TestCliInput(unittest.TestCase):
     def setUp(self):
@@ -118,6 +119,74 @@ class TestCliInput(unittest.TestCase):
             time.sleep(0.15)
             st.stop()
         self.assertIn("Working...", buf.getvalue())
+
+    def test_system_prompt_includes_datetime(self):
+        fixed = dt.datetime(2026, 12, 15, 20, 34, 19, tzinfo=dt.timezone.utc)
+        with patch("zz.cli.format_context_block", return_value=""):
+            prompt = _system_prompt(str(self.root), now=fixed)
+        self.assertIn("Current date and time: 2026-12-15 20:34:19 UTC (Tuesday).", prompt)
+        self.assertIn(f"Current working directory: {self.root}", prompt)
+        self.assertIn("edit_file", prompt)
+
+    def test_system_prompt_read_only(self):
+        fixed = dt.datetime(2026, 12, 15, 20, 34, 19, tzinfo=dt.timezone.utc)
+        with patch("zz.cli.format_context_block", return_value=""):
+            prompt = _system_prompt(str(self.root), now=fixed, read_only=True)
+        self.assertIn("read-only mode", prompt)
+        self.assertIn("read_file, list_dir, glob, grep", prompt)
+        self.assertNotIn("edit_file", prompt)
+        self.assertNotIn("run_command", prompt)
+
+    def test_load_prompt_text(self):
+        pf = self.root / "prompt.md"
+        pf.write_text("Review @foo.py for edge cases.\n")
+        fake_tty = type("T", (), {"isatty": lambda self: True})()
+
+        with patch("zz.cli.sys.stdin", fake_tty):
+            self.assertIsNone(_load_prompt_text(None, None))
+            self.assertEqual(_load_prompt_text(None, str(pf)), "Review @foo.py for edge cases.")
+            self.assertEqual(
+                _load_prompt_text("Focus on locking.", str(pf)),
+                "Focus on locking.\n\nReview @foo.py for edge cases.",
+            )
+            with self.assertRaises(ValueError):
+                _load_prompt_text(None, str(self.root / "missing.md"))
+
+        fake_stdin = StringIO("from stdin\n")
+        fake_stdin.isatty = lambda: False  # type: ignore[method-assign]
+        with patch("zz.cli.sys.stdin", fake_stdin):
+            self.assertEqual(_load_prompt_text(None, "-"), "from stdin")
+
+    def test_batch_mode_out_file(self):
+        pf = self.root / "prompt.md"
+        pf.write_text("Summarize this repo.\n")
+        out_file = self.root / "nested" / "answer.md"
+        fake_tty = type("T", (), {"isatty": lambda self: True})()
+
+        class FakeLLM:
+            def __init__(self, *_a, **_kw):
+                pass
+            def context_chars(self, share=1):
+                return 32000
+            def close(self):
+                pass
+
+        class FakeRunner:
+            def __init__(self, *_a, **_kw):
+                pass
+            def run_turn(self, *_a, **_kw):
+                return {"content": "Final answer.", "usage": {}, "seconds": 0.1, "streamed": False}
+
+        buf = StringIO()
+        with patch("zz.cli.sys.stdin", fake_tty), \
+             patch("zz.cli.sys.stdout", buf), \
+             patch("zz.cli.LLM", FakeLLM), \
+             patch("zz.cli.AgentTurnRunner", FakeRunner), \
+             patch("zz.session.sessions_dir", return_value=self.root / "sessions"):
+            rc = main(["--prompt-file", str(pf), "--read-only", "-o", str(out_file)])
+        self.assertEqual(rc, 0)
+        self.assertEqual(out_file.read_text(), "Final answer.")
+        self.assertIn("Final answer.", buf.getvalue())
 
 if __name__ == "__main__":
     unittest.main()

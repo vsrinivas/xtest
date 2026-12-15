@@ -167,6 +167,7 @@ class Workspace:
         scratch_dir: Path | None = None,
         spill_bytes: int = 32768,
         yolo: bool = False,
+        read_only: bool = False,
         non_interactive: bool = False,
         always_allowed: set[str] | None = None,
         on_always_allow: Callable[[str], None] | None = None,
@@ -179,6 +180,7 @@ class Workspace:
         self.scratch_dir = scratch_dir
         self.spill_bytes = spill_bytes
         self.yolo = yolo
+        self.read_only = read_only
         self.non_interactive = non_interactive
         self.always_allowed: set[str] = set(always_allowed or ())
         self.on_always_allow = on_always_allow
@@ -274,6 +276,8 @@ class Workspace:
         preview: str,
         diff_pair: tuple[str, str, str] | None = None,
     ) -> bool:
+        if self.read_only:
+            raise PermissionError(f"{tool_name} is disabled in read-only mode")
         if self.yolo or tool_name in self.always_allowed:
             return True
         if self.non_interactive or not sys.stdin.isatty():

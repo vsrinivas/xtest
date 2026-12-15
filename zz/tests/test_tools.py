@@ -208,5 +208,18 @@ class TestTools(unittest.TestCase):
             self.ws.run_command("timeout 10s sleep 10")
         self.assertLess(time.monotonic() - t0, 2.0)
 
+    def test_read_only_blocks_mutations_even_with_yolo(self):
+        ro_ws = Workspace(root=self.root, yolo=True, read_only=True, non_interactive=True)
+        (self.root / "a.txt").write_text("hello\n")
+        self.assertIn("hello", ro_ws.read_file("a.txt"))
+        with self.assertRaises(PermissionError):
+            ro_ws.write_file("b.txt", "nope")
+        with self.assertRaises(PermissionError):
+            ro_ws.edit_file("a.txt", "hello", "bye")
+        with self.assertRaises(PermissionError):
+            ro_ws.replace_lines("a.txt", 1, 1, "bye")
+        with self.assertRaises(PermissionError):
+            ro_ws.run_command("echo hi")
+
 if __name__ == "__main__":
     unittest.main()
