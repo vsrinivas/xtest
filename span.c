@@ -20,7 +20,7 @@ static struct td tds[N];
 
 static unsigned long rdtsc(void) { return __builtin_ia32_rdtsc(); }
 static unsigned long rdtscp(void) { unsigned int aux; return __builtin_ia32_rdtscp(&aux); }
-static void xpause(void) { __builtin_ia32_pause(); }
+static void xpause(void) { __builtin_ia32_lfence(); __builtin_ia32_pause(); }
 
 void *worker(void *p) {
         unsigned long i;
@@ -66,7 +66,7 @@ int main(int argc, char *argv[]) {
 	seconds = t1 - t0;
 
         for (i = 0; i < m; i++)
-                pthread_create(&tds[i].thr, NULL, worker, (uintptr_t) i);
+                pthread_create(&tds[i].thr, NULL, worker, (void *) i);
 
 	while (atomic_load(&m_ack) != m)
 		xpause();

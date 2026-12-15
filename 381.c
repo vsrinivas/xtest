@@ -179,6 +179,21 @@ unsigned long t(unsigned long p) {
 	return sum % p;
 }
 
+__attribute__((pure))
+unsigned long t2(unsigned long p) {
+        uint128 sum = 0;
+        int k;
+
+	uint128 f5 = fact_mod(p - 5, p);
+	uint128 f4 = (f5 * (p - 4)) % p;
+	uint128 f3 = (f4 * (p - 3)) % p;
+	uint128 f2 = (f3 * (p - 2)) % p;
+	uint128 f1 = (f2 * (p - 1)) % p;
+
+        return (f5 + f4 + f3 + f2 + f1) % p;
+}
+
+
 int main(int argc, char *argv[])
 {
 	unsigned long i, j = 0;
@@ -186,7 +201,7 @@ int main(int argc, char *argv[])
 	time_t start, end, now;
 	unsigned long v;
 
-	invIdxLimit = 1024ull * 1024 * 1024;
+	invIdxLimit = 1024ull * 1024;
 	invIdx = calloc(bits(invIdxLimit), sizeof(char));
 	printf("sieve... ");
 	start = time(NULL);
@@ -195,7 +210,7 @@ int main(int argc, char *argv[])
 	printf(" %lu\n", end-start);
 
 	start = time(NULL);
-	unsigned long limit = pow(10, 8);
+	unsigned long limit = 100; // pow(10, 8);
 #pragma omp parallel for reduction(+:sum)
 	for (i = 5; i < limit; i += 2) {
 		if (omp_get_thread_num() == 0) {
@@ -210,7 +225,7 @@ int main(int argc, char *argv[])
 		}
 		if (!isprime(i))
 			continue;
-		sum += t(i);
+		sum += t2(i);
 	}	
 	end = time(NULL);
 	printf("%lu\n", sum);
