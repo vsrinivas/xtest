@@ -8,12 +8,12 @@ from datetime import datetime
 from http.server import HTTPServer, BaseHTTPRequestHandler
 
 # Configuration
-METRICS_URL = "http://192.168.1.70:7861/metrics?model=gemma-4-31b-it"
-AUTH_TOKEN = "xx"
+METRICS_URL = "http://localhost:7861/metrics?model=gemma-4-31b-it"
+AUTH_TOKEN = "x"
 STATE_FILE = "metrics_state.json"
 LOG_FILE = "raw_metrics.log"
-FETCH_INTERVAL = 300  # 5 minutes
-API_PORT = 7862
+FETCH_INTERVAL = 600  # 5 minutes
+API_PORT = 4901
 
 # Global state
 state = {
