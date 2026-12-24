@@ -71,8 +71,13 @@ def fetch_metrics():
             return
 
         # Log raw data
+        try:
+            load_avg = os.getloadavg()
+        except (AttributeError, OSError):
+            load_avg = [0, 0, 0]
+
         with open(LOG_FILE, 'a') as f:
-            f.write(f"[{datetime.now()}], {input_tokens}, {output_tokens}\n")
+            f.write(f"[{datetime.now()}], {load_avg}, {input_tokens}, {output_tokens}\n")
 
         with state_lock:
             if state["start_time"] is None:
