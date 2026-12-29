@@ -87,6 +87,10 @@ async def complete(
         dry_multiplier: Optional DRY multiplier override (defaults to server setting).
         timeout: Optional per-request timeout in seconds (defaults to LLAMA_CPP_TIMEOUT).
     """
+    print(
+        f"[complete] called: branches={branches}, n_predict={n_predict}, prompt_len={len(prompt)}",
+        flush=True,
+    )
     if branches < 1 or branches > MAX_BRANCHES:
         return f"Error: branches must be between 1 and {MAX_BRANCHES}"
 
@@ -169,17 +173,104 @@ class _BearerAuthMiddleware:
         await self.app(scope, receive, send)
 
 
-def _run_http() -> None:
-    if not MCP_TOKEN:
-        try:
-            mcp.run(transport=MCP_TRANSPORT, host=MCP_HOST, port=MCP_PORT)
-        except TypeError:
-            # mcp 1.x FastMCP configures host/port on settings instead of run()
-            mcp.settings.host = MCP_HOST
-            mcp.settings.port = MCP_PORT
-            mcp.run(transport=MCP_TRANSPORT)
-        return
+class _DebugLogMiddleware:
+    def __init__(self, app):
+        self.app = app
 
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        method = scope.get("method", "?")
+        path = scope.get("path", "")
+        qs = scope.get("query_string", b"").decode("utf-8", errors="replace")
+        full_path = f"{path}?{qs}" if qs else path
+        headers = {
+            k.decode("latin1").lower(): v.decode("latin1")
+            for k, v in (scope.get("headers") or [])
+        }
+        interesting_req_headers = {
+            k: ("<present>" if k == "authorization" else v)
+            for k, v in headers.items()
+            if k in ("host", "accept", "content-type", "mcp-session-id", "authorization")
+        }
+
+        if method in ("POST", "PUT", "PATCH"):
+            body_chunks: list[bytes] = []
+            while True:
+                msg = await receive()
+                if msg["type"] == "http.request":
+                    body_chunks.append(msg.get("body", b""))
+                    if not msg.get("more_body", False):
+                        break
+                elif msg["type"] == "http.disconnect":
+                    break
+            raw_body = b"".join(body_chunks)
+            body_preview = raw_body.decode("utf-8", errors="replace")
+            if len(body_preview) > 2000:
+                body_preview = body_preview[:2000] + "...<truncated>"
+            print(
+                f"\n[MCP REQ] {method} {full_path}\n"
+                f"  headers: {interesting_req_headers}\n"
+                f"  body: {body_preview}",
+                flush=True,
+            )
+
+            sent_body = False
+
+            async def replay_receive():
+                nonlocal sent_body
+                if not sent_body:
+                    sent_body = True
+                    return {
+                        "type": "http.request",
+                        "body": raw_body,
+                        "more_body": False,
+                    }
+                return await receive()
+
+            downstream_receive = replay_receive
+        else:
+            print(
+                f"\n[MCP REQ] {method} {full_path}\n"
+                f"  headers: {interesting_req_headers}",
+                flush=True,
+            )
+            downstream_receive = receive
+
+        resp_chunks: list[bytes] = []
+        resp_status: int | None = None
+        resp_headers: dict[str, str] = {}
+
+        async def logging_send(message):
+            nonlocal resp_status, resp_headers
+            if message["type"] == "http.response.start":
+                resp_status = message.get("status")
+                resp_headers = {
+                    k.decode("latin1").lower(): v.decode("latin1")
+                    for k, v in (message.get("headers") or [])
+                    if k.decode("latin1").lower() in ("content-type", "mcp-session-id")
+                }
+            elif message["type"] == "http.response.body":
+                chunk = message.get("body", b"")
+                if chunk and sum(len(c) for c in resp_chunks) < 2000:
+                    resp_chunks.append(chunk)
+                if not message.get("more_body", False):
+                    resp_preview = b"".join(resp_chunks).decode("utf-8", errors="replace")
+                    if len(resp_preview) > 2000:
+                        resp_preview = resp_preview[:2000] + "...<truncated>"
+                    print(
+                        f"[MCP RES] {method} {full_path} -> {resp_status} {resp_headers}\n"
+                        f"  body: {resp_preview}",
+                        flush=True,
+                    )
+            await send(message)
+
+        await self.app(scope, downstream_receive, logging_send)
+
+
+def _run_http() -> None:
     import uvicorn
 
     if MCP_TRANSPORT == "streamable-http":
@@ -199,7 +290,12 @@ def _run_http() -> None:
     else:
         raise ValueError(f"Unsupported MCP_TRANSPORT: {MCP_TRANSPORT}")
 
-    uvicorn.run(_BearerAuthMiddleware(app, MCP_TOKEN), host=MCP_HOST, port=MCP_PORT)
+    if MCP_TOKEN:
+        app = _BearerAuthMiddleware(app, MCP_TOKEN)
+    if os.getenv("MCP_DEBUG", "1").strip() not in ("0", "false", "no"):
+        app = _DebugLogMiddleware(app)
+
+    uvicorn.run(app, host=MCP_HOST, port=MCP_PORT)
 
 
 if __name__ == "__main__":
