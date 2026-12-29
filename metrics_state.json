@@ -1,7 +1,16 @@
 {
-  "start_time": "2026-12-24T08:14:53.780797",
-  "cumulative_input": 248389.0,
-  "cumulative_output": 65818.0,
-  "last_input": 248389.0,
-  "last_output": 65818.0
+  "glimmer1": {
+    "cumulative_input": 1877092.0,
+    "cumulative_output": 545565.0,
+    "last_input": 48686.0,
+    "last_output": 31093.0,
+    "start_time": "2026-12-29T09:07:14.382933"
+  },
+  "glimmer2": {
+    "cumulative_input": 1877092.0,
+    "cumulative_output": 545565.0,
+    "last_input": 48686.0,
+    "last_output": 31093.0,
+    "start_time": "2026-12-29T09:13:38.343436"
+  }
 }
